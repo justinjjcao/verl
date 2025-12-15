@@ -35,11 +35,6 @@ if TYPE_CHECKING:
     from verl.experimental.reward.reward_loop.base import RewardLoopManagerBase
     from verl.trainer.config.config import ModuleConfig, RewardManagerConfig
     from verl.workers.reward_manager.abstract import AbstractRewardManager, RawRewardFn
-else:
-    try:
-        from verl.experimental.reward.reward_loop.base import RewardLoopManagerBase
-    except ImportError:
-        RewardLoopManagerBase = None  # type: ignore[assignment,misc]
 
 
 def _call_with_kwargs(raw_fn, extra_kwargs, *args, **kwargs):
@@ -139,11 +134,17 @@ def load_reward_manager(
     final_compute_score = compute_score
 
     reward_manager_cfg: RewardManagerConfig = config.reward_manager
-    reward_manager_cls: type[AbstractRewardManager]
+    # temporary fix for circular import error
+    from verl.experimental.reward.reward_loop.base import RewardLoopManagerBase
+    reward_manager_cls: type[AbstractRewardManager | RewardLoopManagerBase]
     if reward_manager_cfg.source == "register":
         from verl.workers.reward_manager import get_reward_manager_cls
-
-        reward_manager_cls = get_reward_manager_cls(reward_manager_cfg.name)
+        from verl.experimental.reward.reward_loop.registry import get_reward_loop_manager_cls
+        # Try to get a tradtional reward manager, if failed try reward loop manager
+        try:
+            reward_manager_cls = get_reward_manager_cls(reward_manager_cfg.name)
+        except ValueError:
+            reward_manager_cls = get_reward_loop_manager_cls(reward_manager_cfg.name)
     elif reward_manager_cfg.source == "importlib":
         from verl.utils.import_utils import load_extern_object
 
@@ -177,7 +178,7 @@ def load_reward_manager(
     # Instantiate and return the reward manager with the specified parameters
     # RewardLoopManagerBase subclasses (like RateLimitedRewardLoopManager) don't accept num_examine
     # while AbstractRewardManager subclasses (like NaiveRewardManager) do
-    if RewardLoopManagerBase is not None and issubclass(reward_manager_cls, RewardLoopManagerBase):
+    if issubclass(reward_manager_cls, RewardLoopManagerBase):
         # RewardLoopManagerBase-based managers use a different signature
         return reward_manager_cls(
             config=config,
